@@ -346,7 +346,8 @@ Mesa NVK, and the Zink and Nouveau DRI entry points to the desktop.
 The previous kernel remains available in the Lunarix boot menu.
 
 See [Rolling releases](rolling-release.md) for the base package layout, in-place
-migration, and the signed repository build.
+migration, signed repository build, and recovery smoke test. See the
+[rescue guide](rescue.md) for fallback boot and EFI repair.
 
 The original `scripts/build` and `scripts/boot` commands are available for direct
 QEMU kernel boots during development.

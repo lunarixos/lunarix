@@ -110,6 +110,28 @@ the old binaries.
 
 ## Verification
 
+Run the recovery smoke test before promoting a kernel update. It boots the
+previous live ISO in a new QEMU disk, installs as a regular sudo user,
+verifies the HTTPS catalog during `sudo pkgr upgrade --all`, and boots both
+GRUB entries. It checks the running kernel and a file in the user's home on
+each boot.
+
+The following invocation reproduces the 7.3.5-lx7 to 7.3.5-lx8 test. Supply
+the previous ISO, package versions, and signed catalog URLs for your release.
+Use `--ovmf-code` and `--ovmf-vars` if your QEMU firmware is installed elsewhere.
+
+```sh
+./tests/recovery-smoke.py build/lunarix-desktop-ready.iso \
+  --previous-kernel 7.3.5-lx7 --previous-package 0.5.0-8 \
+  --previous-repo https://github.com/lunarixos/pkgr-repos/releases/download/2026.12.10-2 \
+  --new-kernel 7.3.5-lx8 --new-package 0.5.0-9 \
+  --repo https://github.com/lunarixos/pkgr-repos/releases/download/2026.12.10-3
+```
+
+The test keeps serial logs under `build/recovery-smoke/`. It keeps the test disk
+on failure or when you pass `--keep-disk`. See [Rescue a Lunarix installation](rescue.md)
+for the equivalent steps on an installed machine.
+
 - Fresh x86-64 UEFI installation booted with packaged base components and
   working Ethernet DHCP.
 - Migration from the saved 0.4.0 installer baseline preserved an edited
