@@ -61,7 +61,8 @@ archive="$(cd "$work" && "$pkgr" pack "$work/pkgr.package" "$package_root")"
 "$pkgr" --root "$base_root" install "$work/$archive" </dev/null
 repository="$base_root/usr/share/pkgr/repo"
 install -d "$repository"
-fastfetch="$(cd "$work" && "$pkgr" build "$ROOT/packages/fastfetch")"
+recipes="$("$ROOT/scripts/base-source" pkgr-repos)/packages"
+fastfetch="$(cd "$work" && "$pkgr" build "$recipes/fastfetch")"
 install -m644 "$work/$fastfetch" "$repository/"
 
 network="$("$ROOT/scripts/base-source" netwkr)"

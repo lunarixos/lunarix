@@ -46,7 +46,7 @@ partition and can be retried with `pkgr upgrade --all`.
 ## Build and serve an update
 
 Base packages use the source repositories pinned in `config/base-sources`. The
-ISO stages Fastfetch from `packages/fastfetch`. Build with the pkgr worktree at
+ISO stages Fastfetch from the pinned recipe in `pkgr-repos`. Build with the pkgr worktree at
 version 0.5.3 or newer. Update the affected source pins and bump
 `config/system-release` when publishing a new package set. Give a kernel whose
 modules have changed a new release string in `localversion` in `linux-lunarix`.

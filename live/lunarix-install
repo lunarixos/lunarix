@@ -89,8 +89,6 @@ language=C.UTF-8
 timezone=UTC
 username=
 admin_sudo=no
-desktop=unavailable
-if [ -f "$setup/desktop-session" ]; then desktop=no; fi
 
 device_mib() {
     printf '%s MiB' "$(( $(cat "/sys/class/block/$1/size") / 2048 ))"
@@ -353,23 +351,6 @@ choose_admin_sudo() {
     done
 }
 
-choose_desktop() {
-    if [ "$desktop" = unavailable ]; then
-        echo 'This ISO does not contain the desktop session support packages.'
-        return
-    fi
-    while :; do
-        printf 'Enable desktop session support for the login user? [yes/no, Enter to go back]: '
-        read -r answer || exit 1
-        case "$answer" in
-            '') return ;;
-            y|Y|yes|YES) desktop=yes; return ;;
-            n|N|no|NO) desktop=no; return ;;
-            *) echo 'Enter yes or no.' ;;
-        esac
-    done
-}
-
 filesystem=ext4
 choose_filesystem() {
     while :; do
@@ -405,7 +386,6 @@ review_install() {
     printf '  Hostname               %s\n  Login user             %s\n' "$hostname" "$username"
     printf '  Root filesystem        %s\n' "$filesystem"
     printf '  Administrator (sudo)   %s\n' "$admin_sudo"
-    printf '  Desktop session support %s\n' "$desktop"
     printf '  Keyboard               %s\n  Locale                 %s\n  Time zone              %s\n' "$keymap" "$language" "$timezone"
     printf '\nType %s to install, or press Enter to go back: ' "$required_confirmation"
     read -r confirmation || exit 1
@@ -427,7 +407,6 @@ Installation settings
   5) Time zone         $timezone
   6) Login username    ${username:-not set}
   7) Administrator (sudo)  $admin_sudo
-  d) Desktop session support $desktop
   f) Root filesystem       $filesystem
   8) Review and install
   q) Quit
@@ -442,7 +421,6 @@ MENU
         5) choose_timezone ;;
         6) choose_username ;;
         7) choose_admin_sudo ;;
-        d|D) choose_desktop ;;
         f|F) choose_filesystem ;;
         8) if review_install; then break; fi ;;
         q|Q) echo 'Installer closed.'; exit 0 ;;
@@ -507,12 +485,6 @@ pkgr --root "$target" --repo "$media/system" install "$media/packages/pkgr-updat
 for package in lunarix-busybox lunarix-base lunarix-ca-certificates lunarix-net lunarix-firmware lunarix-boot linux-lunarix sudo; do
     pkgr --root "$target" --repo "$media/system" install "$package" </dev/null
 done
-if [ "$desktop" = yes ]; then
-    printf '\nInstalling desktop session services\n'
-    for package in seatd udev; do
-        pkgr --root "$target" --repo "$media/packages" install "$package" </dev/null
-    done
-fi
 for package in "$media/packages/"*.pkgr.tar.gz; do
     [ -f "$package" ] || continue
     install -m644 "$package" "$target/usr/share/pkgr/repo/"
@@ -567,9 +539,6 @@ fi
 esp_uuid=$(blkid "$esp" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p')
 [ -n "$esp_uuid" ] || fail "could not read the EFI filesystem UUID"
 mkdir -p "$target/etc/lunarix"
-if [ "$desktop" = yes ]; then
-    printf '%s\n' "$username" > "$target/etc/lunarix/desktop-user"
-fi
 if [ "$install_mode" = shared ]; then
     printf '%s %s shared\n' "$esp_uuid" "$root_partuuid" > "$target/etc/lunarix/boot.conf"
 else

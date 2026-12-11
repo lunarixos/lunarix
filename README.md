@@ -34,7 +34,7 @@ outside `/usr/lib/grub/x86_64-efi`, set `GRUB_EFI_DIR`.
 
 To build the ISO with local pkgr changes, point `PKGR_WORKTREE` at that
 checkout. The live image and installed system track the version reported
-by the compiled binary. The build uses the Fastfetch recipe in `packages/fastfetch`. To reuse
+by the compiled binary. The build uses the pinned Fastfetch recipe from `pkgr-repos`. To reuse
 a previously downloaded Fastfetch source tarball, point `PKGR_SOURCE_CACHE`
 at its directory.
 
@@ -55,6 +55,7 @@ PKGR_WORKTREE="$PWD/../pkgr" ./scripts/build-iso
 | `lunarix-boot` | `lunarix-boot` |
 | `linux-lunarix` | `linux-lunarix` |
 | `sudo` and optional `opendoas` | `lunarix-sudo` |
+| Fastfetch and optional package recipes | `pkgr-repos` |
 
 The build uses a sibling clone when it contains the pinned commit. Otherwise it
 fetches that commit from GitHub and caches a checkout under `build/base-sources/`.
@@ -68,7 +69,7 @@ such as Git. The live repo reads these archives from the boot media, and the
 installer copies them to the installed repo. Install any of them by name
 with `pkgr install`. Set `LUNARIX_ISO` to choose the output path. For the
 optional developer image, build the `base-devel`, `git`, and `make` recipes
-from `packages/` on an x86-64 Arch host and put the resulting archives in the
+from the `pkgr-repos/packages/` directory on an x86-64 Arch host and put the resulting archives in the
 seed directory.
 
 ```sh
@@ -88,9 +89,7 @@ LUNARIX_ISO="$PWD/build/lunarix-devel.iso" PKGR_WORKTREE="$PWD/../pkgr" \
    Partition on the same disk. cfdisk edits partition boundaries. Shrink any
    existing filesystem with its own tools before freeing space in its partition.
 3. For a dedicated disk, choose **Erase a whole disk**. Set your login username,
-   and optionally enable **Administrator (sudo)**. If your ISO includes the
-   desktop services, you can enable **Desktop session support** for that login.
-   Review the target before
+   and optionally enable **Administrator (sudo)**. Review the target before
    confirming. The installer requests `FORMAT /dev/...` for a partition or
    `ERASE /dev/...` for a whole disk. Then set the user and root passwords.
 4. Remove the live media and boot through UEFI. Shared EFI installs place
@@ -179,9 +178,7 @@ selected for an install, upgrade, or removal. Press Enter at `[Y/n]` to accept
 or type `n` to cancel. From pkgr 0.6.4, `pkgr install -y NAME` and
 `pkgr install --yes NAME` both skip the confirmation.
 Install `mango-desktop` for both applications, or install each separately.
-If you enabled **Desktop session support** in the installer, start `mango`
-from your regular login. For older Mango installations, use the one-time
-`sudo /usr/sbin/lunarix-desktop-start "$USER"` setup and log in again.
+Run `mango` from your regular login on the graphical console.
 
 For offline Fastfetch installation as root, use
 `pkgr --repo /usr/share/pkgr/repo install fastfetch`. Live media selects
@@ -243,8 +240,8 @@ Install the archive printed by the build with `pkgr install ./FILE.pkgr.tar.gz`
 as root. The `lunarix-devel` command remains available for running build tools
 directly, for example `lunarix-devel make`.
 
-Lunarix-specific recipes live under `packages/` in this repository. Build them
-from the repository root, for example `pkgr build packages/fastfetch`. The
+Optional recipes live in [pkgr-repos](https://github.com/lunarixos/pkgr-repos/tree/main/packages).
+From a checkout of that repository, run `pkgr build packages/fastfetch`. The
 Fastfetch recipe needs internet access for its pinned source or a source
 cache. Keep the built archives in a package repository to make them
 available through `pkgr install NAME`.
@@ -278,21 +275,23 @@ The upgrade command is only needed if the installed pkgr is older. If you
 want the development archives available after removing the media, copy
 the Git, Make, and base-devel archives into `/usr/share/pkgr/repo`.
 
-## Desktop session support
+## Run a desktop
 
-The installer option sets up the selected login for a graphical session.
-It installs `seatd` and `udev` from the ISO. On each boot, Lunarix prepares
-the user's runtime directory, starts the device and seat services, and
-sets `XDG_RUNTIME_DIR` at login. Install and run your preferred compositor
-after reboot. The option is off by default.
+Install your compositor from the signed catalog and launch it from your regular
+login on the graphical console. The compositor's dependencies provide device
+and seat access. On existing installs, run `sudo pkgr upgrade --all` first to
+get the package manager and login support for direct launch. If you already
+installed a compositor, reboot once after this upgrade to activate its services.
 
-To make the option available on an ISO you build, use `PKGR_SEED_DIR` with
-the `seatd` and `udev` archives and their dependencies. The signed Lunarix
-catalog supplies those packages along with `glibc` and `desktop-libs`.
+```sh
+sudo pkgr install dwl
+dwl
+```
 
-The [optional OpenRC package](packages/openrc/README.md) provides
-`lunarix-session` to launch a compositor with a session bus and supervise its
-audio services when PipeWire is installed.
+For Mango, install `mangowm` and run `mango`. OpenRC remains an optional user
+service manager for audio and other session services. Its service scripts use
+`/etc/user/init.d`.
+[OpenRC setup](https://github.com/lunarixos/pkgr-repos/tree/main/packages/openrc)
 
 ## Optional Mango desktop
 
@@ -318,9 +317,8 @@ Both modes default to 1536 MiB and four vCPUs. They prefer KVM when your user
 has access to `/dev/kvm` and fall back to CPU emulation (TCG). Set
 `LUNARIX_VM_ACCEL=tcg` to select emulation explicitly.
 
-Enable **Desktop session support** in the installer. After reboot, install
-`mango-desktop` with pkgr. Log in as the selected user on the graphical
-console and run `mango`. To open Foot when the session starts, run:
+Install `mango-desktop` with pkgr, then run `mango` from your regular login
+on the graphical console. To open Foot when the session starts, run:
 
 ```sh
 mango -s foot
@@ -333,8 +331,7 @@ LIBGL_ALWAYS_SOFTWARE=1 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_RENDERER=pixman mango 
 ```
 
 Press **Super+Enter** to open another terminal and **Super+M** to return to the text
-console. The boot script prepares desktop services for the selected user.
-The initial profile targets native Wayland applications and Intel or VirtIO
+console. The initial profile targets native Wayland applications and Intel or VirtIO
 graphics. For an RTX 3060 Ti with a GA104 GPU, install the optional
 Nouveau package on the installed system and deploy the updated kernel:
 
