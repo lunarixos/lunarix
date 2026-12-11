@@ -290,6 +290,10 @@ To make the option available on an ISO you build, use `PKGR_SEED_DIR` with
 the `seatd` and `udev` archives and their dependencies. The signed Lunarix
 catalog supplies those packages along with `glibc` and `desktop-libs`.
 
+The [optional OpenRC package](packages/openrc/README.md) provides
+`lunarix-session` to launch a compositor with a session bus and supervise its
+audio services when PipeWire is installed.
+
 ## Optional Mango desktop
 
 Keep the pkgr-repos checkout alongside Lunarix for the desktop packaging recipe. The Mango profile includes Mango, foot, a font, graphics libraries, and seat
