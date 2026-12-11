@@ -4,11 +4,13 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
 ISO="${LUNARIX_ISO:-$BUILD/lunarix.iso}"
-VERSION="$(cat "$ROOT/config/kernel/version")"
+kernel_source="$("$ROOT/scripts/base-source" linux-lunarix)"
+VERSION="$(cat "$kernel_source/version")"
 KERNEL="$BUILD/kernel/$VERSION/vmlinuz"
 GRUB_DIR="${GRUB_EFI_DIR:-/usr/lib/grub/x86_64-efi}"
 
-for tool in grub-mkrescue grub-mkstandalone xorriso mformat sfdisk mkfs.ext4 localedef loadkeys; do
+export PATH="$PATH:$BUILD/formatters"
+for tool in grub-mkrescue grub-mkstandalone xorriso mformat sfdisk cfdisk wipefs blkid efibootmgr mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.f2fs localedef loadkeys; do
     command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
 done
 [[ -f "$GRUB_DIR/modinfo.sh" ]] || { echo "error: missing x86-64 EFI GRUB modules in $GRUB_DIR" >&2; exit 1; }
@@ -17,15 +19,17 @@ if [[ ! -f "$BUILD/kernel-src/linux-$VERSION/Makefile" ]]; then
     "$ROOT/scripts/bootstrap"
 fi
 "$ROOT/scripts/build-kernel"
+boot_source="$("$ROOT/scripts/base-source" lunarix-boot)"
 grub-mkstandalone -d "$GRUB_DIR" -O x86_64-efi --locales="" --fonts="" \
     --install-modules="normal configfile part_gpt fat linux serial terminal all_video" \
     --modules="part_gpt fat" \
-    -o "$BUILD/installed.efi" "boot/grub/grub.cfg=$ROOT/live/installed-grub.cfg"
+    -o "$BUILD/installed.efi" "boot/grub/grub.cfg=$boot_source/installed-grub.cfg"
 "$ROOT/scripts/build-live"
 
-ISO_ROOT="$(mktemp -d "$BUILD/.iso.XXXXXX")"
+ISO_WORK="$(mktemp -d "$BUILD/.iso.XXXXXX")"
+ISO_ROOT="$ISO_WORK/root"
 ISO_IMAGE="$(mktemp "$(dirname -- "$ISO")/.lunarix.iso.XXXXXX")"
-trap 'rm -rf -- "$ISO_ROOT"; rm -f -- "$ISO_IMAGE"' EXIT
+trap 'rm -rf -- "$ISO_WORK"; rm -f -- "$ISO_IMAGE"' EXIT
 
 install -Dm644 "$KERNEL" "$ISO_ROOT/boot/vmlinuz"
 install -Dm644 "$BUILD/live.cpio.gz" "$ISO_ROOT/boot/live.cpio.gz"
@@ -53,6 +57,24 @@ fi
 
 SETUP="$ISO_ROOT/install-config"
 mkdir -p "$SETUP"/{locale,keymaps,zoneinfo}
+shopt -s nullglob
+seatd_archives=("$ISO_ROOT"/packages/seatd-*.pkgr.tar.gz)
+udev_archives=("$ISO_ROOT"/packages/udev-*.pkgr.tar.gz)
+shopt -u nullglob
+if (( ${#seatd_archives[@]} && ${#udev_archives[@]} )); then
+    check="$ISO_WORK/desktop-check"
+    mkdir "$check"
+    for package in seatd udev; do
+        "$BUILD/base-root/usr/bin/pkgr" --root "$check" --repo "$ISO_ROOT/packages" \
+            install "$package" </dev/null
+    done
+    [[ -x "$check/usr/bin/seatd" && -x "$check/usr/bin/udevadm" &&
+       -x "$check/usr/lib/lunarix/desktop/run" ]] || {
+        echo 'error: the desktop seed is missing its seatd or udev commands' >&2
+        exit 1
+    }
+    touch "$SETUP/desktop-session"
+fi
 printf 'C\n' > "$SETUP/locales"
 for language in C en_US en_GB de_DE es_ES fr_FR; do
     localedef --no-archive -i "$language" -f UTF-8 "$SETUP/locale/$language.utf8"

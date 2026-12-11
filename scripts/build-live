@@ -11,17 +11,26 @@ TEMP_IMAGE="$(mktemp "$BUILD/.live.cpio.gz.XXXXXX")"
 trap 'rm -rf -- "$TEMP_ROOT"; rm -f -- "$TEMP_IMAGE"' EXIT
 
 cp -a "$BUILD/userspace/." "$BUILD/base-root/." "$TEMP_ROOT/"
-MODULES="$BUILD/kernel/$(cat "$ROOT/config/kernel/version")/modules/lib/modules"
+kernel_source="$("$ROOT/scripts/base-source" linux-lunarix)"
+base_source="$("$ROOT/scripts/base-source" lunarix-base)"
+MODULES="$BUILD/kernel/$(cat "$kernel_source/version")/modules/lib/modules"
 mkdir -p "$TEMP_ROOT/lib/modules"
 rsync -a --exclude=build --exclude=source "$MODULES/" "$TEMP_ROOT/lib/modules/"
 install -d "$TEMP_ROOT"/{dev,proc,sys,run,mnt,lib/install-tools,usr/sbin}
 install -m 0755 "$ROOT/live/init" "$TEMP_ROOT/init"
+install -Dm644 "$base_source/root/etc/os-release" "$TEMP_ROOT/etc/os-release"
 install -m 0755 "$ROOT/live/lunarix-install" "$TEMP_ROOT/usr/sbin/lunarix-install"
 
-# Keep the partitioner and real ext4 formatter, including their private
-# runtime libraries, in the live image.
-"$ROOT/scripts/stage-programs" "$TEMP_ROOT/lib/install-tools" \
-    "$(command -v sfdisk)" "$(command -v mkfs.ext4)"
+# Keep partitioning and formatting tools on the live image.
+PATH="$PATH:$BUILD/formatters"
+LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$BUILD/formatters" \
+    "$ROOT/scripts/stage-programs" "$TEMP_ROOT/lib/install-tools" \
+    "$(command -v sfdisk)" "$(command -v cfdisk)" "$(command -v wipefs)" \
+    "$(command -v blkid)" "$(command -v efibootmgr)" "$(command -v mkfs.ext4)" \
+    "$(command -v mkfs.btrfs)" "$(command -v mkfs.xfs)" "$(command -v mkfs.f2fs)"
+for terminal in l/linux v/vt100 x/xterm x/xterm-256color; do
+    install -Dm644 "/usr/share/terminfo/$terminal" "$TEMP_ROOT/usr/share/terminfo/$terminal"
+done
 [[ ! -f /etc/mke2fs.conf ]] || install -Dm644 /etc/mke2fs.conf "$TEMP_ROOT/etc/mke2fs.conf"
 
 (cd "$TEMP_ROOT" && find . -print0 | cpio --null -o -H newc --owner=0:0 | gzip -9) > "$TEMP_IMAGE"

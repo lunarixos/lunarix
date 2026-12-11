@@ -8,8 +8,9 @@ PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 BUILD_DIR="$PROJECT_ROOT/build"
 SOURCE_DIR="$BUILD_DIR/busybox-src"
-CONFIG="$PROJECT_ROOT/config/busybox.config"
-REVISION_FILE="$PROJECT_ROOT/config/busybox.commit"
+RECIPE="$("$SCRIPT_DIR/base-source" lunarix-busybox)"
+CONFIG="$RECIPE/busybox.config"
+REVISION_FILE="$RECIPE/busybox.commit"
 STAGING="$BUILD_DIR/userspace"
 
 for cmd in git make install nproc; do

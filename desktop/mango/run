@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+runtime=/usr/lib/lunarix/runtime
+bundle=/usr/lib/lunarix/desktop
+program=$1
+shift
+
+export LD_LIBRARY_PATH="$bundle/lib:$runtime"
+export __EGL_VENDOR_LIBRARY_FILENAMES="$bundle/50_mesa.json"
+export LIBGL_DRIVERS_PATH="$bundle/dri" GBM_BACKENDS_PATH="$bundle/gbm"
+export XKB_CONFIG_ROOT=/usr/share/xkeyboard-config-2
+export FONTCONFIG_FILE=/usr/share/lunarix-desktop/fonts.conf
+export LOCPATH="$runtime/locale:/usr/lib/locale"
+case "${LANG:-C}" in C|POSIX) export LANG=C.UTF-8 ;; esac
+
+if [ "$program" = udevd ]; then
+    exec "$runtime/ld-linux-x86-64.so.2" --argv0 systemd-udevd "$bundle/bin/udevadm" "$@"
+fi
+exec "$runtime/ld-linux-x86-64.so.2" "$bundle/bin/$program" "$@"

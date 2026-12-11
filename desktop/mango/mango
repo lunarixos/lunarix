@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+uid=$(id -u)
+if [ "$uid" -eq 0 ]; then
+    echo 'Run mango from your regular user login.' >&2
+    exit 1
+fi
+
+if [ ! -S /run/seatd.sock ]; then
+    echo 'Run lunarix-desktop-start YOUR_USERNAME as root to enable the desktop.' >&2
+    exit 1
+fi
+
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
+if [ ! -d "$XDG_RUNTIME_DIR" ] ||
+    [ "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" != "$uid:700" ]; then
+    echo "Mango needs a private runtime directory at $XDG_RUNTIME_DIR." >&2
+    exit 1
+fi
+export XDG_RUNTIME_DIR LIBSEAT_BACKEND=seatd
+exec /usr/lib/lunarix/desktop/run mango "$@"

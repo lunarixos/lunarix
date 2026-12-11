@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+name=${1:-}
+revision="$(awk -v name="$name" '$1 == name { print $2 }' "$root/config/base-sources")"
+[[ "$name" =~ ^[a-z0-9-]+$ && "$revision" =~ ^[a-f0-9]{40}$ ]] || {
+    printf 'error: no valid source pin for %s\n' "$name" >&2
+    exit 1
+}
+
+if [[ -n "${LUNARIX_BASE_SOURCES:-}" ]]; then
+    realpath -e -- "$LUNARIX_BASE_SOURCES/$name"
+    exit
+fi
+
+cache="$root/build/base-sources"
+source="$cache/$name-$revision"
+if [[ ! -d "$source" ]]; then
+    mkdir -p "$cache"
+    work="$(mktemp -d "$cache/.$name.XXXXXX")"
+    trap 'rm -rf -- "$work"' EXIT
+
+    upstream="https://github.com/lunarixos/$name.git"
+    sibling="$root/../$name"
+    if [[ -e "$sibling/.git" ]] && git -C "$sibling" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        upstream="$sibling"
+    fi
+    git -C "$work" init -q
+    git -C "$work" fetch -q --depth=1 "$upstream" "$revision"
+    git -C "$work" checkout -q --detach "$revision"
+    mv -Tn -- "$work" "$source"
+fi
+
+[[ -d "$source/.git" && "$(git -C "$source" rev-parse HEAD)" == "$revision" &&
+   -z "$(git -C "$source" status --porcelain --untracked-files=all)" ]] || {
+    printf 'error: expected an unmodified %s checkout at %s in %s\n' "$name" "$revision" "$source" >&2
+    exit 1
+}
+printf '%s\n' "$source"

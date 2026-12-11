@@ -8,8 +8,7 @@ mount -t devpts devpts /dev/pts
 install -d -m 1777 /tmp
 ip link set lo up
 
-shell=/bin/sh
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+mount_live_media() {
     for device in /dev/*; do
         [ -b "$device" ] || continue
         info=$(blkid "$device")
@@ -17,16 +16,47 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
             *' LABEL="LUNARIX_LIVE"'*' TYPE="iso9660"'*|*' TYPE="iso9660"'*' LABEL="LUNARIX_LIVE"'*)
                 if mount -t iso9660 -o ro "$device" /run/live; then
                     printf '%s\n' "$device" > /run/live-device
-                    break 2
+                    return 0
                 fi
                 ;;
         esac
     done
+    return 1
+}
+
+map_ventoy_iso() {
+    ventoy=/ventoy
+    [ -s "$ventoy/ventoy_os_param" ] && [ -s "$ventoy/ventoy_image_map" ] &&
+        [ -x "$ventoy/tool/vtoydump" ] && [ -x "$ventoy/tool/vtoydm" ] &&
+        [ -x "$ventoy/tool/dmsetup" ] || return 1
+
+    [ ! -e /dev/mapper/lunarix-live ] || return 0
+
+    # Use the bootloader's disk identity and ISO extents to map the image read-only.
+    for block in /sys/block/*; do
+        disk=${block##*/}
+        [ -b "/dev/$disk" ] || continue
+        "$ventoy/tool/vtoydump" -f "$ventoy/ventoy_os_param" -c "$disk" >/dev/null 2>&1 ||
+            continue
+        table=/run/lunarix-ventoy.table
+        "$ventoy/tool/vtoydm" -p -f "$ventoy/ventoy_image_map" -d "/dev/$disk" > "$table" &&
+            [ -s "$table" ] || return 1
+        "$ventoy/tool/dmsetup" --readonly create lunarix-live "$table"
+        return
+    done
+    return 1
+}
+
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+    attempt=$((attempt + 1))
+    if mount_live_media; then break; fi
+    if map_ventoy_iso && mount_live_media; then break; fi
     sleep 1
 done
 
 if [ -s /run/live-device ]; then
-    mount -t squashfs -o loop,ro /run/live/network.squashfs /usr/lib/lunarix/network ||
+    mount -t squashfs -o loop,ro /run/live/network.squashfs /usr/lib/lunarix/netwkr/runtime ||
         echo 'Lunarix could not mount the network tools.'
     for package in /run/live/packages/*.pkgr.tar.gz; do
         [ -f "$package" ] || continue
@@ -34,9 +64,14 @@ if [ -s /run/live-device ]; then
     done
     echo 'Welcome to Lunarix Live. Run lunarix-install to install to disk.'
 else
-    echo 'Lunarix installation media could not be mounted.'
+    echo 'Lunarix installation media could not be mounted after 30 attempts.'
+    blkid
+    if [ -d /ventoy ]; then
+        echo 'Ventoy mapping table:'
+        head -n 3 /run/lunarix-ventoy.table
+    fi
 fi
 
 while true; do
-    setsid cttyhack "$shell"
+    setsid cttyhack /bin/sh
 done

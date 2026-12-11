@@ -27,10 +27,11 @@ work for applications and the system base. Updates run on demand.
 
 | Package | Contents |
 | --- | --- |
-| `pkgr` | The manager and bundled source recipes |
+| `pkgr` | The package manager |
 | `lunarix-busybox` | BusyBox and its command links |
 | `lunarix-base` | Init configuration, default login profile and OS identity |
-| `lunarix-net` | Network commands, DHCP integration, WPA and HTTPS utilities |
+| `netwkr` | Network commands, DHCP integration, WPA and HTTPS utilities |
+| `lunarix-net` | Compatibility commands and dependencies for the `netwkr` rename |
 | `sudo` | On-demand privilege delegation for network commands. OpenDoas is available as an optional package. |
 | `lunarix-ca-certificates` | CA certificates for HTTPS |
 | `lunarix-firmware` | Shipped device firmware and regulation data |
@@ -44,10 +45,28 @@ partition and can be retried with `pkgr upgrade --all`.
 
 ## Build and serve an update
 
-Build with the pkgr worktree at version 0.5.3 or newer. Bump
+Base packages use the source repositories pinned in `config/base-sources`. The
+ISO stages Fastfetch from `packages/fastfetch`. Build with the pkgr worktree at
+version 0.5.3 or newer. Update the affected source pins and bump
 `config/system-release` when publishing a new package set. Give a kernel whose
-modules have changed a new release string in `config/kernel/localversion`.
+modules have changed a new release string in `localversion` in `linux-lunarix`.
 Build artifacts for the repository are produced under `build/system-repo`.
+
+### Official package releases
+
+Tag the source revision in each official package repository and attach the
+package archive built from that revision. Record the Lunarix build revision
+when the archive also depends on the ISO build, such as `linux-lunarix` or
+`netwkr`. Promote the same archive to the signed
+`pkgr-repos` snapshot so users can keep installing packages and dependencies
+from one catalog.
+
+Publish the package manager in `lunarixos/pkgr`. Attach the archive as
+`pkgr-update.pkgr.tar.gz` on the latest stable release. Existing installations
+use that filename for `pkgr upgrade pkgr`. The signed catalog uses the
+versioned filename and serves `pkgr upgrade --all`.
+
+### Publish the signed catalog
 
 ~~~sh
 PKGR_WORKTREE="$PWD/../pkgr" ./scripts/build-iso
@@ -61,11 +80,17 @@ repository URL so clients can finish downloads from an earlier index. Do not pub
 repository URL and its **public** key in new installs. On an existing install
 the corresponding files are `/etc/pkgr/repository` and `/etc/pkgr/repo.pem`.
 
-A dedicated GitHub repository such as `lunarixos/pkgr-repos` can host the
-snapshots as release assets. Upload the signed index and each package archive
-to the release. The stable client URL ends in `/releases/latest/download`.
-Publish a complete draft release together and retain previously indexed
-versioned archive names during transitions.
+The public `lunarixos/pkgr-repos` repository hosts snapshots as release assets.
+New installs use its latest release and the public key in `config/repo.pem` by
+default. The client URL ends in `/releases/latest/download`, so every archive
+in the signed index must be attached to the new release. Reuse unchanged
+archives from the last release when assembling the draft.
+
+On a self-hosted HTTPS repository, keep versioned archives at a stable URL.
+Upload new archives before replacing `index.tsv` and `index.tsv.sig`, and keep
+the older archives available for clients that already fetched the previous
+index. With the same signing key, existing clients only need the new
+repository URL.
 
 ## Migrate an existing installation
 

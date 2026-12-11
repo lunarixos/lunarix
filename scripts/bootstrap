@@ -6,8 +6,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-VERSION_FILE="$PROJECT_ROOT/config/kernel/version"
-CHECKSUM_FILE="$PROJECT_ROOT/config/kernel/sha256"
+RECIPE="$("$SCRIPT_DIR/base-source" linux-lunarix)"
+VERSION_FILE="$RECIPE/version"
+CHECKSUM_FILE="$RECIPE/sha256"
 
 BUILD_DIR="$PROJECT_ROOT/build"
 SOURCE_PARENT="$BUILD_DIR/kernel-src"

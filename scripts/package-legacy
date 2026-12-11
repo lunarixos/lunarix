@@ -13,5 +13,5 @@ xorriso -osirrox on -indev "$iso" \
 tar -xzf "$work/rootfs.tar.gz" -C "$work/root"
 unsquashfs -quiet -no-progress -f -d "$work/root/usr/lib/lunarix/network" "$work/network.squashfs"
 "$root/scripts/package-system" "$root/build/base-root/usr/bin/pkgr" \
-    "$work/root" "$destination/baseline" 0.4.0-1
+    "$work/root" "$destination/baseline" 0.4.0-1 '' '' --legacy
 install -Dm755 "$root/scripts/migrate-system" "$destination/migrate"

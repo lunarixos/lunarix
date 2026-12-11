@@ -1,14 +1,16 @@
 # Lunarix
 
 Lunarix is a minimal x86-64 Linux system with a BusyBox userspace. The live image
-boots to a shell. The installed system boots from ext4 to a login on tty1, with
+boots to a shell. Choose ext4 (default), Btrfs, XFS, or F2FS under **Root filesystem**.
+The kernel also supports mounting exFAT storage. The installed system boots to a login on tty1, with
 ttyS0 available for serial debugging.
 
 ## Build the live ISO
 
 On an x86-64 glibc Linux host, install the Linux and BusyBox build tools
 (GCC, binutils, make, Git, curl, flex, bison, bc, and libelf and OpenSSL development
-headers), kmod, rsync, cpio, gzip, util-linux with sfdisk, e2fsprogs, xorriso,
+headers), kmod, rsync, cpio, gzip, util-linux with cfdisk, sfdisk, blkid, and wipefs,
+efibootmgr, e2fsprogs, btrfs-progs, xfsprogs, f2fs-tools, xorriso,
 squashfs-tools, CMake, mtools, GRUB with x86-64 EFI modules, tzdata, kbd with
 console keymaps, and `localedef` with glibc locale definitions and UTF-8 character
 maps. Also install the WPA supplicant tools (`wpa_supplicant`, `wpa_cli`, and
@@ -21,8 +23,10 @@ scripts/build-iso
 ```
 
 The result is `build/lunarix.iso`. The build downloads pinned Linux and BusyBox
-sources when their local checkouts are missing. The system installer needs pkgr 0.5.3 or newer. Set `PKGR_WORKTREE` to
-the updated adjacent checkout until that revision is published and pinned. Set `PKGR_SOURCE_DIR` for another checkout,
+sources when their local checkouts are missing. It also fetches the base package
+source revisions listed in `config/base-sources`. The system installer needs pkgr
+0.5.3 or newer. The build uses the published revision in `config/pkgr.commit`
+unless `PKGR_WORKTREE` selects local changes. Set `PKGR_SOURCE_DIR` for another checkout,
 `LUNARIX_FIRMWARE_DIR` for a firmware directory other than `/lib/firmware`,
 or `LUNARIX_CA_BUNDLE` for a CA file other than
 `/etc/ssl/certs/ca-certificates.crt`. To use GRUB modules installed
@@ -30,7 +34,7 @@ outside `/usr/lib/grub/x86_64-efi`, set `GRUB_EFI_DIR`.
 
 To build the ISO with local pkgr changes, point `PKGR_WORKTREE` at that
 checkout. The live image and installed system track the version reported
-by the compiled binary. The build also uses pkgr's Fastfetch recipe. To reuse
+by the compiled binary. The build uses the Fastfetch recipe in `packages/fastfetch`. To reuse
 a previously downloaded Fastfetch source tarball, point `PKGR_SOURCE_CACHE`
 at its directory.
 
@@ -38,28 +42,62 @@ at its directory.
 PKGR_WORKTREE="$PWD/../pkgr" ./scripts/build-iso
 ```
 
+### Base package sources
+
+| Binary package | Source repository under `lunarixos` |
+| --- | --- |
+| `pkgr` | `pkgr` |
+| `lunarix-busybox` | `lunarix-busybox` |
+| `lunarix-base` | `lunarix-base` |
+| `netwkr` and the `lunarix-net` compatibility package | `netwkr` |
+| `lunarix-ca-certificates` | `lunarix-ca-certificates` |
+| `lunarix-firmware` | `lunarix-firmware` |
+| `lunarix-boot` | `lunarix-boot` |
+| `linux-lunarix` | `linux-lunarix` |
+| `sudo` and optional `opendoas` | `lunarix-sudo` |
+
+The build uses a sibling clone when it contains the pinned commit. Otherwise it
+fetches that commit from GitHub and caches a checkout under `build/base-sources/`.
+To test uncommitted source changes, set `LUNARIX_BASE_SOURCES` to a directory
+containing the working checkouts listed in `config/base-sources`. Update the pin
+for a source repository when its changes are ready for the next Lunarix build.
+The signed binary packages are still published together through `pkgr-repos`.
+
 Set `PKGR_SEED_DIR` to include additional trusted package archives on the ISO,
 such as Git. The live repo reads these archives from the boot media, and the
 installer copies them to the installed repo. Install any of them by name
 with `pkgr install`. Set `LUNARIX_ISO` to choose the output path. For the
-optional developer image, put the `base-devel`, `git`, and `make` archives
-in the seed directory.
+optional developer image, build the `base-devel`, `git`, and `make` recipes
+from `packages/` on an x86-64 Arch host and put the resulting archives in the
+seed directory.
 
 ```sh
 LUNARIX_ISO="$PWD/build/lunarix-devel.iso" PKGR_WORKTREE="$PWD/../pkgr" \
-  PKGR_SEED_DIR="$PWD/../pkgr/build/repo" ./scripts/build-iso
+  PKGR_SEED_DIR="$PWD/build/devel-repo" ./scripts/build-iso
 ```
 
 ## Install
 
 1. Boot the ISO in x86-64 UEFI mode with Secure Boot disabled. Use **Lunarix Live
    (serial)** for a serial-only VM.
-2. Run `lunarix-install`. Use the numbered setup menu to select a whole disk
-   of at least 512 MiB, set the login username, and review the settings.
-   The installer shows the partitions that will be erased and requires an
-   explicit confirmation. Then set the user and root passwords.
-3. Power off, remove the live media, and boot the installed disk through UEFI.
-   Log in on tty1 or the serial console.
+2. Run `lunarix-install` and open **Install target**. For dual boot, use the
+   partition editor to create a Linux filesystem partition in unallocated
+   space on the GPT disk. Select **Write** and **Quit**, then choose **Use an
+   empty partition alongside another OS**. Select the new partition (at least
+   1 GiB, without an existing filesystem) and the existing FAT EFI System
+   Partition on the same disk. cfdisk edits partition boundaries. Shrink any
+   existing filesystem with its own tools before freeing space in its partition.
+3. For a dedicated disk, choose **Erase a whole disk**. Set your login username,
+   and optionally enable **Administrator (sudo)**. If your ISO includes the
+   desktop services, you can enable **Desktop session support** for that login.
+   Review the target before
+   confirming. The installer requests `FORMAT /dev/...` for a partition or
+   `ERASE /dev/...` for a whole disk. Then set the user and root passwords.
+4. Remove the live media and boot through UEFI. Shared EFI installs place
+   their loader in `EFI/Lunarix/BOOTX64.EFI` and append Lunarix to the existing
+   firmware boot order. Select **Lunarix** in the firmware boot menu. Dedicated
+   disk installs boot through the standard UEFI fallback entry. Log in on tty1
+   or the serial console.
 
 The installed system records these choices in `/etc/vconsole.conf`,
 `/etc/hostname`, `/etc/locale.conf`, and `/etc/localtime`. The installer
@@ -96,23 +134,27 @@ will remove and asks you to type `RESET`. The next live boot creates a blank
 disk. The reset command uses the same `LUNARIX_VM_DIR` override.
 For terminal-only use, append `--serial` and select **Lunarix Live (serial)** when
 booting the ISO. Run `ip link` to find the VirtIO interface, then use
-`lunarix-net ethernet eth0` as root, substituting the actual interface name.
+`netwkr ethernet eth0` as root, substituting the actual interface name.
 DHCP runs on demand.
 
 ## Networking and packages
 
-The live ISO and installed system include `lunarix-net`, `pkgr`, and a CA
-bundle for HTTPS. Run connection commands as root. Use `lunarix-net status`
+The live ISO and installed system include `netwkr`, `pkgr`, and a CA
+bundle for HTTPS. Run connection commands as root. Use `netwkr status`
 to list the interfaces and routes.
 
 ```sh
-lunarix-net ethernet eth0
-lunarix-net wifi list
-lunarix-net wifi connect 'My Wi-Fi'
-lunarix-net wifi disconnect
+netwkr ethernet eth0
+netwkr wifi list
+netwkr wifi connect 'My Wi-Fi'
+netwkr wifi disconnect
 pkgr --version
 pkgr list
 ```
+
+`lunarix-net` became `netwkr` in 0.5.0-9. Run `sudo pkgr upgrade --all` to
+install the renamed package. Existing `lunarix-net` commands and sudo or
+OpenDoas rules continue to work through the compatibility package.
 
 Replace `eth0` with your Ethernet interface. For Wi-Fi, the first supported
 adapter is the Realtek RTL8852AE. Use `rfkill list` to check its radio state
@@ -120,31 +162,32 @@ if the adapter appears but scanning fails. If several Wi-Fi adapters are
 present, append the interface name. The command prompts for a WPA2 or WPA3
 Personal passphrase, obtains an IPv4 DHCP lease, and keeps credentials in
 memory for the session. It starts the connection only when requested.
-The base includes `pkgr` as a tracked package and ships the Fastfetch archive
-in `/usr/share/pkgr/repo`. You can install it offline from the live shell or
-a fresh install.
+Fresh installs use the signed binary repository at
+https://github.com/lunarixos/pkgr-repos/releases/latest/download.
+Connect to the network and run:
 
-```sh
-pkgr search fastfetch
+~~~sh
 pkgr install fastfetch
-```
+pkgr install mangowm
+pkgr install foot
+~~~
 
-Put additional trusted archives in that directory, or install one directly
-with `pkgr install ./FILE.pkgr.tar.gz`. You can select a signed online repository through `PKGR_REPO` and `PKGR_REPO_KEY`, then run
-`pkgr sync`. The ISO comes with the local repository selected. Starting with
-pkgr 0.4.0, `pkgr upgrade --all` updates installed packages from the selected
-repository, and `pkgr upgrade NAME` updates one package. Both refresh the
-catalog automatically when using HTTPS. `pkgr upgrade pkgr` uses the official
-GitHub Release and needs a published release archive.
+Enable administrator access for your login in the installer. Named installs
+use sudo when needed, refresh the signed index, and install dependencies.
+In pkgr 0.6.3 and newer, the terminal shows download progress and the packages
+selected for an install, upgrade, or removal. Press Enter at `[Y/n]` to accept
+or type `n` to cancel. From pkgr 0.6.4, `pkgr install -y NAME` and
+`pkgr install --yes NAME` both skip the confirmation.
+Install `mango-desktop` for both applications, or install each separately.
+If you enabled **Desktop session support** in the installer, start `mango`
+from your regular login. For older Mango installations, use the one-time
+`sudo /usr/sbin/lunarix-desktop-start "$USER"` setup and log in again.
 
-With the development tools installed, a regular user can build from a Git
-checkout that contains a pkgr recipe.
-
-```sh
-lunarix-devel pkgr build https://github.com/lunarixos/pkgr.git packages/fastfetch
-```
-
-Install the resulting archive with pkgr as root.
+For offline Fastfetch installation as root, use
+`pkgr --repo /usr/share/pkgr/repo install fastfetch`. Live media selects
+this local repository by default. On an installed system,
+`sudo pkgr upgrade --all` uses the signed online catalog and prepares any
+installed kernel update for the next reboot.
 
 To compare idle memory across builds, look at `MemAvailable` in
 `/proc/meminfo` after login on the same VM or physical machine. To check disk
@@ -161,35 +204,58 @@ sudo /usr/sbin/lunarix-net ethernet eth0
 sudo /usr/sbin/lunarix-net wifi connect 'My Wi-Fi'
 ```
 
-Administrators can edit the rule with `visudo`. The group grants access
-to the networking command. Root logins are available for system administration.
-To use OpenDoas instead, install the optional `opendoas` package and run
-`doas /usr/sbin/lunarix-net` with the same arguments.
+The installer can also grant the first user general sudo access. To enable
+that access on an existing installation, log in as root and run
+`EDITOR=vi /usr/sbin/visudo`. Add this line with your login name in place of
+`sol`, then save and exit.
+
+```sudoers
+sol ALL=(ALL:ALL) ALL
+```
+
+From your normal login, run `sudo id -u` and enter your own password. A result
+of `0` confirms the command ran as root. To use OpenDoas instead, install
+the optional `opendoas` package and run `doas /usr/sbin/lunarix-net` with
+the same arguments.
 
 ## Development tools
 
-The optional `base-devel` package includes GCC, G++, headers, binutils,
-CMake, Ninja, and common build tools. pkgr installs Git and GNU Make
-automatically as dependencies with pkgr 0.3.0 or newer. The development
-ISO provides all three archives for offline installation. As root in the
-live shell or a fresh development-image install, run
+Install `base-devel` to build from source on Lunarix. It provides GCC,
+G++, headers, binutils, CMake, Ninja, and common build tools. Git and GNU Make
+come in as dependencies. The developer ISO provides all three archives
+for offline installation. Run this as root with those packages available.
 
 ```sh
 pkgr install base-devel
-make --version
-pkgr install fastfetch
 ```
 
-Run builds as your regular user with `lunarix-devel` to put the toolchain
-on your path. The included Fastfetch recipe needs internet access to fetch
-its pinned sources, or a source cache. To build it yourself, run
-`lunarix-devel pkgr build fastfetch` and install the resulting archive as
-root. If Fastfetch is already installed, `pkgr upgrade` expects a newer
-package version.
+With pkgr 0.6.0 or newer, build as your regular user. pkgr loads the
+toolchain environment and detects CMake, Meson, or Make projects without
+a recipe. Install Meson separately for Meson builds. Some projects need
+additional libraries or project-specific instructions.
 
 ```sh
-lunarix-devel make CMAKE_BUILD_TYPE=Release
+pkgr build ./project
+pkgr build https://example.org/project.git
 ```
+
+Install the archive printed by the build with `pkgr install ./FILE.pkgr.tar.gz`
+as root. The `lunarix-devel` command remains available for running build tools
+directly, for example `lunarix-devel make`.
+
+Lunarix-specific recipes live under `packages/` in this repository. Build them
+from the repository root, for example `pkgr build packages/fastfetch`. The
+Fastfetch recipe needs internet access for its pinned source or a source
+cache. Keep the built archives in a package repository to make them
+available through `pkgr install NAME`.
+
+A pkgr recipe uses `package.info` for metadata and `build.sh` to build and
+stage the files. The split base repos supply inputs to the Lunarix build.
+`linux-lunarix` pins upstream Linux and supplies its configuration,
+`netwkr` contains Lunarix shell commands and stages the networking runtime,
+and `lunarix-base` supplies init and login files. Their `stage-package` scripts
+take a prepared filesystem or build artifacts. Use `scripts/build-iso` from
+this checkout to build and package that set together.
 
 For development builds in QEMU, use the expanded CPU model and allow more
 guest memory. From the Lunarix source checkout on the host:
@@ -211,6 +277,73 @@ pkgr --repo /mnt/packages install base-devel
 The upgrade command is only needed if the installed pkgr is older. If you
 want the development archives available after removing the media, copy
 the Git, Make, and base-devel archives into `/usr/share/pkgr/repo`.
+
+## Desktop session support
+
+The installer option sets up the selected login for a graphical session.
+It installs `seatd` and `udev` from the ISO. On each boot, Lunarix prepares
+the user's runtime directory, starts the device and seat services, and
+sets `XDG_RUNTIME_DIR` at login. Install and run your preferred compositor
+after reboot. The option is off by default.
+
+To make the option available on an ISO you build, use `PKGR_SEED_DIR` with
+the `seatd` and `udev` archives and their dependencies. The signed Lunarix
+catalog supplies those packages along with `glibc` and `desktop-libs`.
+
+## Optional Mango desktop
+
+Keep the pkgr-repos checkout alongside Lunarix for the desktop packaging recipe. The Mango profile includes Mango, foot, a font, graphics libraries, and seat
+and input setup. It is built on x86-64 Arch from a pinned Mango release, pinned
+Arch package archives, and libraries from the build host. On the build host
+install the Arch packages `mesa`, `seatd`, `systemd`, `adwaita-fonts`,
+`xkeyboard-config`, and the development headers needed by Mango. The builder
+reports missing dependencies. Use a built pkgr executable from the adjacent
+checkout or set `PKGR_BIN` to its path.
+
+```sh
+./scripts/build-mango-repo
+```
+
+To test the desktop in QEMU, set `LUNARIX_ISO` to your desktop-ready ISO and boot with
+`scripts/boot-iso --graphics-gl`. Set `LUNARIX_VM_DIR` to a new directory for
+a disposable QEMU disk. After installing Lunarix, keep the same VM directory
+and run `scripts/boot-iso --installed --graphics-gl`. This mode uses VirGL and
+requires a QEMU build with GTK and OpenGL display support. If OpenGL fails to
+initialize on your host, boot with `--graphics` for 2D VirtIO graphics.
+Both modes default to 1536 MiB and four vCPUs. They prefer KVM when your user
+has access to `/dev/kvm` and fall back to CPU emulation (TCG). Set
+`LUNARIX_VM_ACCEL=tcg` to select emulation explicitly.
+
+Enable **Desktop session support** in the installer. After reboot, install
+`mango-desktop` with pkgr. Log in as the selected user on the graphical
+console and run `mango`. To open Foot when the session starts, run:
+
+```sh
+mango -s foot
+```
+
+With the `--graphics` fallback, enable software rendering.
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_RENDERER=pixman mango -s foot
+```
+
+Press **Super+Enter** to open another terminal and **Super+M** to return to the text
+console. The boot script prepares desktop services for the selected user.
+The initial profile targets native Wayland applications and Intel or VirtIO
+graphics. For an RTX 3060 Ti with a GA104 GPU, install the optional
+Nouveau package on the installed system and deploy the updated kernel:
+
+~~~sh
+sudo pkgr install nouveau
+sudo pkgr upgrade --all
+sudo reboot
+~~~
+
+After reboot, verify the running kernel with `uname -r` and check
+`lsmod` and `dmesg | grep -i nouveau`. The package adds GA104 firmware,
+Mesa NVK, and the Zink and Nouveau DRI entry points to the desktop.
+The previous kernel remains available in the Lunarix boot menu.
 
 See [Rolling releases](rolling-release.md) for the base package layout, in-place
 migration, and the signed repository build.

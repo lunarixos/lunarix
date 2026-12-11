@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+
+fail() {
+    printf 'lunarix-desktop-start: %s\n' "$*" >&2
+    exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || fail 'Run this command as root.'
+settings=/etc/lunarix/desktop-user
+case $# in
+    0)
+        [ -r "$settings" ] || exit 0
+        IFS= read -r user < "$settings"
+        ;;
+    1) user=$1 ;;
+    *) fail 'Usage: lunarix-desktop-start [USERNAME]' ;;
+esac
+case "$user" in ''|-*|*[!a-zA-Z0-9_.-]*) fail 'Invalid login name.' ;; esac
+uid=$(id -u "$user") || fail "Unknown user $user."
+gid=$(id -g "$user")
+[ "$uid" -ne 0 ] || fail 'Choose a regular user.'
+
+if [ -S /run/seatd.sock ] && [ "$(stat -c '%u' /run/seatd.sock)" != "$uid" ]; then
+    fail 'The active seatd socket belongs to a different user.'
+fi
+
+if ! grep -q '^render:' /etc/group; then
+    addgroup -S render
+fi
+case " $(id -Gn "$user") " in
+    *' render '*) ;;
+    *) addgroup "$user" render ;;
+esac
+
+install -d -m 0755 /run/user /var/log
+install -d -m 1777 /dev/shm
+if ! mountpoint -q /dev/shm; then
+    mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+fi
+install -d -m 0700 -o "$uid" -g "$gid" "/run/user/$uid"
+run=/usr/lib/lunarix/desktop/run
+if [ ! -S /run/udev/control ]; then
+    "$run" udevd --daemon
+fi
+"$run" udevadm trigger --subsystem-match=input --action=add
+"$run" udevadm trigger --subsystem-match=drm --action=add
+"$run" udevadm settle --timeout=10
+
+if [ ! -S /run/seatd.sock ]; then
+    setsid "$run" seatd -u "$user" </dev/null >>/var/log/lunarix-seatd.log 2>&1 &
+    for _ in 1 2 3 4 5; do
+        [ ! -S /run/seatd.sock ] || break
+        sleep 1
+    done
+    [ -S /run/seatd.sock ] || fail 'seatd failed to start. See /var/log/lunarix-seatd.log.'
+fi
+
+if [ "$#" -eq 1 ]; then
+    install -d -m 0755 /etc/lunarix
+    printf '%s\n' "$user" > "$settings"
+    printf 'Desktop enabled for %s. Log in again, then run mango.\n' "$user"
+fi

@@ -11,7 +11,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 BUILD_DIR="$PROJECT_ROOT/build"
-VERSION_FILE="$PROJECT_ROOT/config/kernel/version"
+RECIPE="$("$SCRIPT_DIR/base-source" linux-lunarix)"
+VERSION_FILE="$RECIPE/version"
 DISKROOT="$PROJECT_ROOT/diskroot"
 
 MODE="ram"

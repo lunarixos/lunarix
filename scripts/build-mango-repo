@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+repo="${1:-$root/build/desktop-repo}"
+pkgr="${PKGR_BIN:-$root/../pkgr/pkgr}"
+dist="${MANGO_DISTFILES:-$root/build/distfiles}"
+assets="$root/desktop/mango"
+
+for tool in pacman bsdtar curl cc meson ninja pkg-config localedef ldd sha256sum; do
+    command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
+done
+[[ -x "$pkgr" ]] || { echo 'error: set PKGR_BIN to a built pkgr executable' >&2; exit 1; }
+pkgr="$(realpath "$pkgr")"
+[[ "$(uname -m)" == x86_64 ]] || { echo 'error: build the Mango packages on x86-64 Arch' >&2; exit 1; }
+pacman -Q glibc mesa systemd seatd adwaita-fonts xkeyboard-config >/dev/null
+mango_version=0.18.6
+
+
+mkdir -p "$repo" "$dist"
+repo="$(realpath "$repo")"
+dist="$(realpath "$dist")"
+work="$(mktemp -d "$dist/.mango.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+import="$work/arch"
+runtime_stage="$work/desktop"
+desktop_stage="$work/desktop"
+runtime="$runtime_stage/usr/lib/lunarix/runtime"
+desktop="$desktop_stage/usr/lib/lunarix/desktop"
+mkdir -p "$import" "$runtime" "$desktop"/{bin,lib,dri,gbm}
+while read -r digest name filename; do
+    archive="$dist/$filename"
+    if [[ ! -s "$archive" ]]; then
+        if [[ -r "/var/cache/pacman/pkg/$filename" ]]; then
+            cp -- "/var/cache/pacman/pkg/$filename" "$work/download"
+        elif ! curl -fLsS --max-time 90 "https://geo.mirror.pkgbuild.com/extra/os/x86_64/$filename" \
+                     -o "$work/download"; then
+            curl -fLsS --max-time 90 "https://archive.archlinux.org/packages/${name:0:1}/$name/$filename" \
+                -o "$work/download"
+        fi
+        printf '%s  %s\n' "$digest" "$work/download" | sha256sum -c -
+        mv -- "$work/download" "$archive"
+    fi
+    printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+    bsdtar -xf "$archive" -C "$import" --exclude '.*'
+done < "$root/config/mango-arch.lock"
+
+mango_source="$dist/mango-$mango_version.tar.gz"
+mango_hash=3018b593e48a1ea71247ec10ab898f1186687fa1e225863f360e3f04cf0520df
+if [[ ! -s "$mango_source" ]]; then
+    curl -fLsS --max-time 90 "https://codeload.github.com/mangowm/mango/tar.gz/refs/tags/$mango_version" \
+        -o "$work/download"
+    printf '%s  %s\n' "$mango_hash" "$work/download" | sha256sum -c -
+    mv -- "$work/download" "$mango_source"
+fi
+printf '%s  %s\n' "$mango_hash" "$mango_source" | sha256sum -c -
+mkdir "$work/mango"
+bsdtar -xf "$mango_source" -C "$work/mango" --strip-components=1
+for pc in "$import"/usr/lib/pkgconfig/*.pc; do
+    sed -i "s|^prefix=/usr$|prefix=$import/usr|" "$pc"
+done
+PKG_CONFIG_PATH="$import/usr/lib/pkgconfig" meson setup "$work/mango-build" "$work/mango" \
+    --prefix=/usr --buildtype=release -Dxwayland=disabled >&2
+meson compile -C "$work/mango-build" >&2
+meson install -C "$work/mango-build" --destdir "$work/mango-install" >&2
+
+shopt -s nullglob
+gallium=(/usr/lib/libgallium-*.so)
+[[ "${#gallium[@]}" == 1 ]] || { echo 'error: expected one Arch Mesa Gallium library' >&2; exit 1; }
+programs=(mango mmsg mangonag foot)
+drivers=(/usr/lib/libEGL_mesa.so.0 "${gallium[0]}" /usr/lib/gbm/dri_gbm.so /usr/lib/dri/libdril_dri.so)
+inputs=(/usr/bin/seatd /usr/bin/udevadm "${drivers[@]}")
+for program in mango mmsg mangonag; do inputs+=("$work/mango-install/usr/bin/$program"); done
+inputs+=("$import/usr/bin/foot")
+linked="$work/linked"
+LD_LIBRARY_PATH="$import/usr/lib" "$root/scripts/stage-programs" "$linked" "${inputs[@]}"
+
+for library in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libmvec.so.1 libdl.so.2 \
+               libpthread.so.0 librt.so.1 libresolv.so.2 libanl.so.1 libutil.so.1; do
+    install -m755 "/usr/lib/$library" "$runtime/$library"
+    rm -f "$linked/$library"
+done
+mkdir -p "$runtime/locale"
+localedef --no-archive -i C -f UTF-8 "$runtime/locale/C.utf8"
+install -Dm644 /usr/share/licenses/spdx/LGPL-2.1-or-later.txt \
+    "$runtime_stage/usr/share/licenses/lunarix-runtime/LGPL-2.1-or-later.txt"
+
+for program in "${programs[@]}" seatd udevadm; do mv -- "$linked/$program" "$desktop/bin/"; done
+mv -- "$linked/dri_gbm.so" "$desktop/gbm/"
+mv -- "$linked/libdril_dri.so" "$desktop/dri/"
+for driver in swrast kms_swrast virtio_gpu iris crocus i915; do
+    ln -s libdril_dri.so "$desktop/dri/${driver}_dri.so"
+done
+mv -- "$linked/"* "$desktop/lib/"
+install -m644 /usr/share/glvnd/egl_vendor.d/50_mesa.json "$desktop/50_mesa.json"
+
+install -Dm755 "$assets/run" "$desktop/run"
+install -Dm755 "$assets/mango" "$desktop_stage/usr/bin/mango"
+install -Dm755 "$assets/start" "$desktop_stage/usr/sbin/lunarix-desktop-start"
+for program in foot mmsg mangonag; do
+    launcher="$desktop_stage/usr/bin/$program"
+    printf '#!/bin/sh\nexec /usr/lib/lunarix/desktop/run %s "$@"\n' "$program" > "$launcher"
+    chmod 0755 "$launcher"
+done
+install -Dm644 "$assets/config.conf" "$desktop_stage/etc/mango/config.conf"
+install -Dm644 "$import/etc/xdg/foot/foot.ini" "$desktop_stage/etc/xdg/foot/foot.ini"
+install -Dm644 "$assets/fonts.conf" "$desktop_stage/usr/share/lunarix-desktop/fonts.conf"
+install -Dm644 "$assets/99-lunarix-render.rules" "$desktop_stage/usr/lib/udev/rules.d/99-lunarix-render.rules"
+install -Dm644 /usr/lib/udev/rules.d/60-input-id.rules "$desktop_stage/usr/lib/udev/rules.d/60-input-id.rules"
+cp -a /usr/share/xkeyboard-config-2 /usr/share/libinput "$desktop_stage/usr/share/"
+install -d "$desktop_stage/usr/share/X11"
+cp -a /usr/share/X11/locale "$desktop_stage/usr/share/X11/"
+install -Dm644 /usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf \
+    "$desktop_stage/usr/share/fonts/lunarix/AdwaitaMono-Regular.ttf"
+for capability in foot foot-direct; do
+    install -Dm644 "/usr/share/terminfo/f/$capability" "$desktop_stage/usr/share/terminfo/f/$capability"
+done
+
+licenses="$desktop_stage/usr/share/licenses/mango-desktop"
+mkdir -p "$licenses"
+cp -a "$import/usr/share/licenses/." "$licenses/"
+install -Dm644 "$work/mango/LICENSE" "$licenses/mango/LICENSE"
+for package in mesa systemd seatd adwaita-fonts xkeyboard-config; do
+    [[ ! -d "/usr/share/licenses/$package" ]] || cp -a "/usr/share/licenses/$package" "$licenses/"
+done
+pacman -Q glibc mesa systemd seatd adwaita-fonts xkeyboard-config > "$desktop_stage/usr/share/lunarix-desktop/arch-versions"
+install -Dm644 "$root/config/mango-arch.lock" "$desktop_stage/usr/share/lunarix-desktop/arch-packages"
+
+catalog="${LUNARIX_CATALOG:-$root/../pkgr-repos}"
+python3 "$catalog/packages/desktop/pack.py" "$pkgr" "$desktop_stage" "$repo"

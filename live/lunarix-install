@@ -49,7 +49,7 @@ disk_available() {
 read -r live_device < /run/live-device
 [ -s "$media/installed-root.tar.gz" ] && [ -d "$media/system" ] &&
     [ -s "$media/packages/pkgr-update.pkgr.tar.gz" ] || fail "live media is missing system packages"
-mountpoint -q /usr/lib/lunarix/network || fail "live media network tools are unavailable"
+mountpoint -q /usr/lib/lunarix/netwkr/runtime || fail "live media network tools are unavailable"
 [ -s "$setup/locales" ] && [ -s "$setup/keymaps/us.bmap" ] &&
     [ -s "$setup/zoneinfo/UTC" ] || fail "live media is missing system setup data"
 
@@ -77,28 +77,39 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 disk=
+install_mode=
+root=
+esp=
+root_partuuid=
+esp_partuuid=
+linux_type=0fc63daf-8483-4772-8e79-3d69d8477de4
+efi_type=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 hostname=lunarix
 language=C.UTF-8
 timezone=UTC
 username=
+admin_sudo=no
+desktop=unavailable
+if [ -f "$setup/desktop-session" ]; then desktop=no; fi
 
 device_mib() {
     printf '%s MiB' "$(( $(cat "/sys/class/block/$1/size") / 2048 ))"
 }
 
-show_partitions() {
+show_partitions() (
     for block_path in "/sys/class/block/$1"/*; do
         [ -f "$block_path/partition" ] || continue
         partition=${block_path##*/}
-        filesystem=$(blkid "/dev/$partition" 2>/dev/null | sed -n 's/.* TYPE="\([a-zA-Z0-9_-]*\)".*/\1/p')
-        printf '      /dev/%s  %s  %s\n' "$partition" "$(device_mib "$partition")" "${filesystem:-unknown}"
+        detected_type=$(blkid "/dev/$partition" 2>/dev/null | sed -n 's/.* TYPE="\([a-zA-Z0-9_-]*\)".*/\1/p')
+        printf '      /dev/%s  %s  %s\n' "$partition" "$(device_mib "$partition")" "${detected_type:-unknown}"
     done
-}
+)
 
-choose_disk() {
+select_disk() {
+    selected_disk=
     disks=
     number=0
-    printf '\nChoose a whole disk to erase and install on\n'
+    printf '\n%s\n' "$1"
     for block_path in /sys/class/block/*; do
         candidate=${block_path##*/}
         if disk_available "$candidate"; then
@@ -114,7 +125,7 @@ choose_disk() {
         fi
     done
     if [ "$number" = 0 ]; then
-        echo 'No eligible whole disks. Boot media, mounted drives, and active swap are excluded.'
+        echo 'No eligible disks. Boot media, mounted drives, and active swap are excluded.'
         return
     fi
     while :; do
@@ -131,7 +142,7 @@ choose_disk() {
                 candidate=${selected#/dev/}
                 case "$candidate" in */*|''|.|..) ;; *)
                     if disk_available "$candidate" && printf '%s' "$disks" | grep -Fxq -- "$selected"; then
-                        disk=$selected
+                        selected_disk=$selected
                         return
                     fi ;;
                 esac
@@ -139,6 +150,122 @@ choose_disk() {
         esac
         echo 'Select a disk from the list.'
     done
+}
+
+partition_number() {
+    case "$1" in /dev/*) ;; *) return 1 ;; esac
+    case "${1#/dev/}" in *[!a-zA-Z0-9]*) return 1 ;; esac
+    [ -b "$1" ] && [ -f "/sys/class/block/${1#/dev/}/partition" ] || return 1
+    [ "$(readlink -f "/sys/class/block/${1#/dev/}/..")" = "$(readlink -f "/sys/class/block/${2#/dev/}")" ] ||
+        return 1
+    [ "$(cat "/sys/class/block/${1#/dev/}/ro")" = 0 ] || return 1
+    cat "/sys/class/block/${1#/dev/}/partition"
+}
+
+partition_type() {
+    tool sfdisk --part-type "$1" "$2" | tr '[:upper:]' '[:lower:]'
+}
+
+root_eligible() (
+    number=$(partition_number "$1" "$2") || return 1
+    [ "$(cat "/sys/class/block/${1#/dev/}/size")" -ge 2097152 ] || return 1
+    [ "$(partition_type "$2" "$number")" = "$linux_type" ] || return 1
+    signatures=$(tool wipefs --no-act --noheadings --output TYPE "$1") || return 1
+    [ -z "$signatures" ]
+)
+
+esp_eligible() (
+    number=$(partition_number "$1" "$2") || return 1
+    [ "$(partition_type "$2" "$number")" = "$efi_type" ] || return 1
+    [ "$(tool blkid -p -s TYPE -o value "$1")" = vfat ]
+)
+
+list_targets() {
+    for entry in "/sys/class/block/${1#/dev/}"/*; do
+        [ -f "$entry/partition" ] || continue
+        path="/dev/${entry##*/}"
+        if root_eligible "$path" "$1"; then
+            printf '  %-20s %-10s %s\n' "$path" "$(device_mib "${path#/dev/}")" 'Empty Linux partition'
+        elif esp_eligible "$path" "$1"; then
+            printf '  %-20s %-10s %s\n' "$path" "$(device_mib "${path#/dev/}")" 'FAT EFI System Partition'
+        fi
+    done
+}
+
+choose_partitions() {
+    select_disk 'Choose a GPT disk with an empty Linux partition and an EFI System Partition'
+    [ -n "$selected_disk" ] || return 0
+    targets=$(list_targets "$selected_disk")
+    printf '\n%s\n' "$targets"
+    case "$targets" in
+        *'Empty Linux partition'*) ;;
+        *)
+            echo 'No empty Linux partition is available. Unallocated space appears as Free space in the partition editor (target option 2).'
+            echo 'Create a Linux filesystem partition there, leave it unformatted, then return here.'
+            return 0 ;;
+    esac
+    case "$targets" in
+        *'FAT EFI System Partition'*) ;;
+        *) echo 'No FAT EFI System Partition is available to share on this disk.'; return 0 ;;
+    esac
+    printf 'Empty Linux partition for Lunarix (device path, Enter to go back): '
+    read -r selected_root || exit 1
+    [ -n "$selected_root" ] || return 0
+    if ! root_eligible "$selected_root" "$selected_disk"; then
+        echo 'Choose an empty GPT Linux filesystem partition at least 1 GiB in size.'
+        return 0
+    fi
+    printf 'Existing EFI System Partition to share (device path, Enter to go back): '
+    read -r selected_esp || exit 1
+    [ -n "$selected_esp" ] || return 0
+    if ! esp_eligible "$selected_esp" "$selected_disk"; then
+        echo 'Choose a FAT EFI System Partition on the selected disk.'
+        return 0
+    fi
+    root_partuuid=$(tool sfdisk --part-uuid "$selected_disk" "$(partition_number "$selected_root" "$selected_disk")")
+    esp_partuuid=$(tool sfdisk --part-uuid "$selected_disk" "$(partition_number "$selected_esp" "$selected_disk")")
+    disk=$selected_disk
+    root=$selected_root
+    esp=$selected_esp
+    install_mode=shared
+}
+
+choose_target() {
+    printf '\n1) Use an empty partition alongside another OS\n2) Open the partition editor (cfdisk)\n3) Erase a whole disk\nChoose an option (Enter to go back): '
+    read -r selection || exit 1
+    case "$selection" in
+        1) choose_partitions ;;
+        2)
+            select_disk 'Choose a disk to open in the partition editor'
+            [ -n "$selected_disk" ] || return 0
+            echo 'Create a Linux filesystem partition in existing free space. cfdisk changes partition boundaries only and cannot shrink a filesystem.'
+            printf 'Type EDIT %s to open the editor, or press Enter to go back: ' "$selected_disk"
+            read -r edit_confirmation || exit 1
+            [ "$edit_confirmation" = "EDIT $selected_disk" ] || return 0
+            disk_available "${selected_disk#/dev/}" || fail "$selected_disk is no longer available"
+            if [ -z "${TERM:-}" ]; then
+                case "$(tty)" in /dev/ttyS*) TERM=vt100 ;; *) TERM=linux ;; esac
+            fi
+            export TERM
+            tool cfdisk --lock=yes "$selected_disk" || echo 'The partition editor returned an error.'
+            if [ "$disk" = "$selected_disk" ]; then
+                disk=
+                install_mode=
+                root=
+                esp=
+            fi
+            ;;
+        3)
+            select_disk 'Choose a whole disk to erase and install on'
+            [ -n "$selected_disk" ] || return 0
+            disk=$selected_disk
+            install_mode=whole
+            root=
+            esp=
+            ;;
+        '') ;;
+        *) echo 'Choose a number from the target menu.' ;;
+    esac
 }
 
 choose_hostname() {
@@ -213,50 +340,113 @@ choose_username() {
     done
 }
 
+choose_admin_sudo() {
+    while :; do
+        printf 'Allow the login user to run any command with sudo? [yes/no, Enter to go back]: '
+        read -r answer || exit 1
+        case "$answer" in
+            '') return ;;
+            y|Y|yes|YES) admin_sudo=yes; return ;;
+            n|N|no|NO) admin_sudo=no; return ;;
+            *) echo 'Enter yes or no.' ;;
+        esac
+    done
+}
+
+choose_desktop() {
+    if [ "$desktop" = unavailable ]; then
+        echo 'This ISO does not contain the desktop session support packages.'
+        return
+    fi
+    while :; do
+        printf 'Enable desktop session support for the login user? [yes/no, Enter to go back]: '
+        read -r answer || exit 1
+        case "$answer" in
+            '') return ;;
+            y|Y|yes|YES) desktop=yes; return ;;
+            n|N|no|NO) desktop=no; return ;;
+            *) echo 'Enter yes or no.' ;;
+        esac
+    done
+}
+
+filesystem=ext4
+choose_filesystem() {
+    while :; do
+        printf 'Root filesystem (ext4, btrfs, xfs, f2fs) [%s]: ' "$filesystem"
+        read -r answer || exit 1
+        case "$answer" in
+            '') return ;;
+            ext4|btrfs|xfs|f2fs) filesystem=$answer; return ;;
+            *) echo 'Choose one of the listed filesystems.' ;;
+        esac
+    done
+}
+
 review_install() {
     if [ -z "$disk" ] || [ -z "$username" ]; then
         echo 'Choose a target disk and a login username first.'
         return 1
     fi
+    case "$filesystem" in
+        ext4|btrfs|xfs|f2fs) ;;
+        *) echo 'Choose a supported root filesystem before installing.'; return 1 ;;
+    esac
     printf '\nReview installation\n'
-    printf '  Whole disk to erase   %s (%s)\n' "$disk" "$(device_mib "${disk#/dev/}")"
-    show_partitions "${disk#/dev/}"
+    if [ "$install_mode" = shared ]; then
+        printf '  Partition to format    %s (%s)\n' "$root" "$(device_mib "${root#/dev/}")"
+        printf '  EFI partition to share %s (reuse existing filesystem)\n' "$esp"
+        required_confirmation="FORMAT $root"
+    else
+        printf '  Whole disk to erase    %s (%s)\n' "$disk" "$(device_mib "${disk#/dev/}")"
+        show_partitions "${disk#/dev/}"
+        required_confirmation="ERASE $disk"
+    fi
     printf '  Hostname               %s\n  Login user             %s\n' "$hostname" "$username"
+    printf '  Root filesystem        %s\n' "$filesystem"
+    printf '  Administrator (sudo)   %s\n' "$admin_sudo"
+    printf '  Desktop session support %s\n' "$desktop"
     printf '  Keyboard               %s\n  Locale                 %s\n  Time zone              %s\n' "$keymap" "$language" "$timezone"
-    printf '\nAll data on %s will be erased. Type ERASE %s to install, or press Enter to go back: ' "$disk" "$disk"
+    printf '\nType %s to install, or press Enter to go back: ' "$required_confirmation"
     read -r confirmation || exit 1
-    if [ "$confirmation" != "ERASE $disk" ]; then
+    if [ "$confirmation" != "$required_confirmation" ]; then
         echo 'Installation canceled. Returning to setup.'
         return 1
     fi
 }
 
-printf '\nLunarix installer\nThis version installs to a whole disk and erases its existing partitions.\n'
+printf '\nLunarix installer\n'
 while :; do
     cat <<MENU
 
 Installation settings
-  1) Target disk       ${disk:-not set}
+  1) Install target       ${root:-${disk:-not set}}
   2) Hostname          $hostname
   3) Console keyboard  $keymap
   4) Locale            $language
   5) Time zone         $timezone
   6) Login username    ${username:-not set}
-  7) Review and install
+  7) Administrator (sudo)  $admin_sudo
+  d) Desktop session support $desktop
+  f) Root filesystem       $filesystem
+  8) Review and install
   q) Quit
 MENU
     printf 'Choose an option: '
     read -r option || exit 1
     case "$option" in
-        1) choose_disk ;;
+        1) choose_target ;;
         2) choose_hostname ;;
         3) choose_keyboard ;;
         4) choose_locale ;;
         5) choose_timezone ;;
         6) choose_username ;;
-        7) if review_install; then break; fi ;;
+        7) choose_admin_sudo ;;
+        d|D) choose_desktop ;;
+        f|F) choose_filesystem ;;
+        8) if review_install; then break; fi ;;
         q|Q) echo 'Installer closed.'; exit 0 ;;
-        *) echo 'Choose a number from the menu or q to quit.' ;;
+        *) echo 'Choose an option from the menu.' ;;
     esac
 done
 name=${disk#/dev/}
@@ -264,41 +454,72 @@ disk_available "$name" || fail "$disk is no longer available"
 printf '\nPreparing %s\n' "$disk"
 
 target=$(mktemp -d /mnt/lunarix.XXXXXX)
-root_partuuid=$(cat /proc/sys/kernel/random/uuid)
 root_uuid=$(cat /proc/sys/kernel/random/uuid)
-tool sfdisk --wipe always --wipe-partitions always "$disk" <<PARTITIONS
+if [ "$install_mode" = shared ]; then
+    if ! root_eligible "$root" "$disk" || ! esp_eligible "$esp" "$disk"; then
+        fail "the selected partitions are no longer available"
+    fi
+    root_number=$(partition_number "$root" "$disk")
+    esp_number=$(partition_number "$esp" "$disk")
+    [ "$(tool sfdisk --part-uuid "$disk" "$root_number")" = "$root_partuuid" ] &&
+        [ "$(tool sfdisk --part-uuid "$disk" "$esp_number")" = "$esp_partuuid" ] ||
+        fail "the selected partition identifiers changed"
+
+    mount -t vfat -o ro "$esp" "$target"
+    [ ! -e "$target/EFI/Lunarix" ] ||
+        fail "the selected EFI partition already contains EFI/Lunarix"
+    free_kib=$(df -Pk "$target" | awk 'NR == 2 { print $4 }')
+    kernel_kib=$(( ($(stat -c %s "$media/boot/vmlinuz") + 1023) / 1024 ))
+    [ "${free_kib:-0}" -ge "$((3 * kernel_kib + 8192))" ] ||
+        fail "the EFI partition needs more free space for the Lunarix loader and kernel updates"
+    umount "$target"
+else
+    root_partuuid=$(cat /proc/sys/kernel/random/uuid)
+    tool sfdisk --wipe always --wipe-partitions always "$disk" <<PARTITIONS
 label: gpt
 size=128MiB, type=uefi
 type=linux, uuid=$root_partuuid
 PARTITIONS
-case "$disk" in
-    *[0-9]) partition_prefix="${disk}p" ;;
-    *) partition_prefix=$disk ;;
-esac
-esp="${partition_prefix}1"
-root="${partition_prefix}2"
-for _ in 1 2 3 4 5; do
-    if [ -b "$esp" ] && [ -b "$root" ]; then break; fi
-    sleep 1
-done
-[ -b "$esp" ] && [ -b "$root" ] || fail "new partition devices did not appear"
+    case "$disk" in
+        *[0-9]) partition_prefix="${disk}p" ;;
+        *) partition_prefix=$disk ;;
+    esac
+    esp="${partition_prefix}1"
+    root="${partition_prefix}2"
+    for _ in 1 2 3 4 5; do
+        if [ -b "$esp" ] && [ -b "$root" ]; then break; fi
+        sleep 1
+    done
+    [ -b "$esp" ] && [ -b "$root" ] || fail "new partition devices did not appear"
+    mkfs.vfat -F 32 -n LUNARIX_EFI "$esp"
+fi
 
-mkfs.vfat -F 32 -n LUNARIX_EFI "$esp"
-tool mkfs.ext4 -q -U "$root_uuid" -L lunarix "$root"
-mount -t ext4 "$root" "$target"
+case "$filesystem" in
+    ext4|btrfs) tool "mkfs.$filesystem" -q -U "$root_uuid" -L lunarix "$root" ;;
+    xfs) tool mkfs.xfs -q -m "uuid=$root_uuid" -L lunarix "$root" ;;
+    f2fs) tool mkfs.f2fs -q -U "$root_uuid" -l lunarix "$root" ;;
+    *) fail "unsupported root filesystem" ;;
+esac
+mount -t "$filesystem" "$root" "$target"
 printf '\nInstalling the base system\n'
 tar -xzf "$media/installed-root.tar.gz" -C "$target"
-pkgr --root "$target" --repo "$media/system" install "$media/packages/pkgr-update.pkgr.tar.gz"
+pkgr --root "$target" --repo "$media/system" install "$media/packages/pkgr-update.pkgr.tar.gz" </dev/null
 for package in lunarix-busybox lunarix-base lunarix-ca-certificates lunarix-net lunarix-firmware lunarix-boot linux-lunarix sudo; do
-    pkgr --root "$target" --repo "$media/system" install "$package"
+    pkgr --root "$target" --repo "$media/system" install "$package" </dev/null
 done
+if [ "$desktop" = yes ]; then
+    printf '\nInstalling desktop session services\n'
+    for package in seatd udev; do
+        pkgr --root "$target" --repo "$media/packages" install "$package" </dev/null
+    done
+fi
 for package in "$media/packages/"*.pkgr.tar.gz; do
     [ -f "$package" ] || continue
     install -m644 "$package" "$target/usr/share/pkgr/repo/"
 done
 mount -t vfat "$esp" "$target/boot/efi"
 cat > "$target/etc/fstab" <<FSTAB
-UUID=$root_uuid / ext4 defaults 0 1
+UUID=$root_uuid / $filesystem defaults 0 1
 FSTAB
 printf '%s\n' "$hostname" > "$target/etc/hostname"
 printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s\n' "$hostname" > "$target/etc/hosts"
@@ -332,12 +553,55 @@ for account in "$username" root; do
         fail "a password was not saved for $account"
 done
 
+if [ "$admin_sudo" = yes ]; then
+    sudoers=$(mktemp "$target/etc/.sudoers.XXXXXX")
+    cp -p "$target/etc/sudoers" "$sudoers"
+    printf '\n%s ALL=(ALL:ALL) ALL\n' "$username" >> "$sudoers"
+    if ! chroot "$target" /usr/sbin/visudo -cf "${sudoers#"$target"}"; then
+        rm -f "$sudoers"
+        fail "could not validate administrator sudo access"
+    fi
+    mv -f "$sudoers" "$target/etc/sudoers"
+fi
+
 esp_uuid=$(blkid "$esp" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p')
 [ -n "$esp_uuid" ] || fail "could not read the EFI filesystem UUID"
 mkdir -p "$target/etc/lunarix"
-printf '%s %s\n' "$esp_uuid" "$root_partuuid" > "$target/etc/lunarix/boot.conf"
+if [ "$desktop" = yes ]; then
+    printf '%s\n' "$username" > "$target/etc/lunarix/desktop-user"
+fi
+if [ "$install_mode" = shared ]; then
+    printf '%s %s shared\n' "$esp_uuid" "$root_partuuid" > "$target/etc/lunarix/boot.conf"
+else
+    printf '%s %s\n' "$esp_uuid" "$root_partuuid" > "$target/etc/lunarix/boot.conf"
+fi
 chroot "$target" /usr/sbin/lunarix-boot-update --mounted
 sync
 umount "$target/boot/efi"
 umount "$target"
-echo 'Lunarix is installed. Power off, remove the live media, and boot from the target disk.'
+add_efi_entry() {
+    efivars=/sys/firmware/efi/efivars
+    if ! mountpoint -q "$efivars"; then
+        modprobe efivarfs 2>/dev/null || :
+        mount -t efivarfs efivarfs "$efivars" || return 1
+    fi
+    efi_status=$(tool efibootmgr) || return 1
+    order=$(printf '%s\n' "$efi_status" | sed -n 's/^BootOrder: //p')
+    [ -n "$order" ] || return 1
+    index=$(printf '%s\n' "$order" | awk -F, '{ print NF }')
+    tool efibootmgr --create --index "$index" --disk "$disk" --part "$esp_number" \
+        --label Lunarix --loader '\EFI\Lunarix\BOOTX64.EFI'
+}
+
+if [ "$install_mode" = shared ]; then
+    if add_efi_entry; then
+        echo 'Lunarix is installed. Remove the live media and select Lunarix in the UEFI boot menu.'
+    else
+        echo 'Lunarix is installed. Firmware registration failed. Launch EFI/Lunarix/BOOTX64.EFI from the firmware file browser or add it to your existing boot manager.'
+    fi
+else
+    echo 'Lunarix is installed. Power off, remove the live media, and boot from the target disk.'
+fi
+if [ "$desktop" = yes ]; then
+    printf 'After reboot, log in as %s and install the compositor you want to use.\n' "$username"
+fi

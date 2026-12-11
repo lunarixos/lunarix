@@ -6,8 +6,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-VERSION_FILE="$PROJECT_ROOT/config/kernel/version"
-CONFIG_FILE="$PROJECT_ROOT/config/kernel/lunarix.config"
+RECIPE="$("$SCRIPT_DIR/base-source" linux-lunarix)"
+VERSION_FILE="$RECIPE/version"
+CONFIG_FILE="$RECIPE/lunarix.config"
 
 BUILD_DIR="$PROJECT_ROOT/build"
 SOURCE_PARENT="$BUILD_DIR/kernel-src"
@@ -22,7 +23,7 @@ fi
 VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
 SOURCE_DIR="$SOURCE_PARENT/linux-$VERSION"
 ARTIFACT_VERSION_DIR="$ARTIFACT_DIR/$VERSION"
-LOCALVERSION="${LUNARIX_KERNEL_LOCALVERSION:-$(cat "$PROJECT_ROOT/config/kernel/localversion")}"
+LOCALVERSION="${LUNARIX_KERNEL_LOCALVERSION:-$(cat "$RECIPE/localversion")}"
 
 for cmd in make install depmod; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -46,8 +47,6 @@ make -C "$SOURCE_DIR" \
     O="$OUTPUT_DIR" \
     ARCH=x86_64 LOCALVERSION="$LOCALVERSION" \
     olddefconfig
-
-cp "$OUTPUT_DIR/.config" "$CONFIG_FILE"
 
 echo "==> Building kernel and modules"
 

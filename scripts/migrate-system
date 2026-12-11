@@ -12,7 +12,7 @@ if [ -e /run/live-device ]; then fail "run on the installed system"; fi
 
 case "$(pkgr --version)" in
     'pkgr 0.2.'*|'pkgr 0.3.'*|'pkgr 0.4.'*)
-        pkgr upgrade "$media/packages/pkgr-update.pkgr.tar.gz" ;;
+        pkgr upgrade "$media/packages/pkgr-update.pkgr.tar.gz" </dev/null ;;
 esac
 
 for package in lunarix-busybox lunarix-base lunarix-ca-certificates lunarix-net lunarix-firmware; do
@@ -46,6 +46,6 @@ if [ ! -s /etc/lunarix/boot.conf ]; then
     mv -f /etc/lunarix/boot.conf.next /etc/lunarix/boot.conf
 fi
 if ! pkgr info linux-lunarix >/dev/null 2>&1; then
-    pkgr --repo "$repo" install linux-lunarix
+    pkgr --repo "$repo" install linux-lunarix </dev/null
 fi
-pkgr --repo "$repo" upgrade --all
+pkgr --repo "$repo" upgrade --all </dev/null
