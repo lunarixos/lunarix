@@ -7,7 +7,7 @@ pkgr="${PKGR_BIN:-$root/../pkgr/pkgr}"
 dist="${MANGO_DISTFILES:-$root/build/distfiles}"
 assets="$root/desktop/mango"
 
-for tool in pacman bsdtar curl cc meson ninja pkg-config localedef ldd sha256sum; do
+for tool in pacman bsdtar curl cc meson ninja pkg-config localedef ldd patch sha256sum; do
     command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
 done
 [[ -x "$pkgr" ]] || { echo 'error: set PKGR_BIN to a built pkgr executable' >&2; exit 1; }
@@ -56,6 +56,7 @@ fi
 printf '%s  %s\n' "$mango_hash" "$mango_source" | sha256sum -c -
 mkdir "$work/mango"
 bsdtar -xf "$mango_source" -C "$work/mango" --strip-components=1
+patch --batch --forward --fuzz=0 -d "$work/mango" -p1 < "$assets/dbus-session.patch" >&2
 for pc in "$import"/usr/lib/pkgconfig/*.pc; do
     sed -i "s|^prefix=/usr$|prefix=$import/usr|" "$pc"
 done
