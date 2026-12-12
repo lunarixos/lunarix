@@ -7,13 +7,13 @@ pkgr="${PKGR_BIN:-$root/../pkgr/pkgr}"
 dist="${MANGO_DISTFILES:-$root/build/distfiles}"
 assets="$root/desktop/mango"
 
-for tool in pacman bsdtar curl cc meson ninja pkg-config localedef ldd patch sha256sum; do
+for tool in pacman bsdtar curl cc meson ninja pkg-config localedef ldd patch sha256sum make gperf; do
     command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
 done
 [[ -x "$pkgr" ]] || { echo 'error: set PKGR_BIN to a built pkgr executable' >&2; exit 1; }
 pkgr="$(realpath "$pkgr")"
 [[ "$(uname -m)" == x86_64 ]] || { echo 'error: build the Mango packages on x86-64 Arch' >&2; exit 1; }
-pacman -Q glibc mesa systemd seatd adwaita-fonts xkeyboard-config >/dev/null
+pacman -Q glibc mesa seatd adwaita-fonts xkeyboard-config >/dev/null
 mango_version=0.19.14
 
 
@@ -70,7 +70,7 @@ gallium=(/usr/lib/libgallium-*.so)
 [[ "${#gallium[@]}" == 1 ]] || { echo 'error: expected one Arch Mesa Gallium library' >&2; exit 1; }
 programs=(mango mmsg mangonag foot)
 drivers=(/usr/lib/libEGL_mesa.so.0 "${gallium[0]}" /usr/lib/gbm/dri_gbm.so /usr/lib/dri/libdril_dri.so)
-inputs=(/usr/bin/seatd /usr/bin/udevadm "${drivers[@]}")
+inputs=(/usr/bin/seatd "${drivers[@]}")
 for program in mango mmsg mangonag; do inputs+=("$work/mango-install/usr/bin/$program"); done
 inputs+=("$import/usr/bin/foot")
 linked="$work/linked"
@@ -86,12 +86,13 @@ localedef --no-archive -i C -f UTF-8 "$runtime/locale/C.utf8"
 install -Dm644 /usr/share/licenses/spdx/LGPL-2.1-or-later.txt \
     "$runtime_stage/usr/share/licenses/lunarix-runtime/LGPL-2.1-or-later.txt"
 
-for program in "${programs[@]}" seatd udevadm; do mv -- "$linked/$program" "$desktop/bin/"; done
+for program in "${programs[@]}" seatd; do mv -- "$linked/$program" "$desktop/bin/"; done
 mv -- "$linked/dri_gbm.so" "$desktop/gbm/"
 mv -- "$linked/libdril_dri.so" "$desktop/dri/"
 for driver in swrast kms_swrast virtio_gpu iris crocus i915; do
     ln -s libdril_dri.so "$desktop/dri/${driver}_dri.so"
 done
+rm -f -- "$linked/libudev.so.1"
 mv -- "$linked/"* "$desktop/lib/"
 install -m644 /usr/share/glvnd/egl_vendor.d/50_mesa.json "$desktop/50_mesa.json"
 
@@ -106,8 +107,6 @@ done
 install -Dm644 "$assets/config.conf" "$desktop_stage/etc/mango/config.conf"
 install -Dm644 "$import/etc/xdg/foot/foot.ini" "$desktop_stage/etc/xdg/foot/foot.ini"
 install -Dm644 "$assets/fonts.conf" "$desktop_stage/usr/share/lunarix-desktop/fonts.conf"
-install -Dm644 "$assets/99-lunarix-render.rules" "$desktop_stage/usr/lib/udev/rules.d/99-lunarix-render.rules"
-install -Dm644 /usr/lib/udev/rules.d/60-input-id.rules "$desktop_stage/usr/lib/udev/rules.d/60-input-id.rules"
 cp -a /usr/share/xkeyboard-config-2 /usr/share/libinput "$desktop_stage/usr/share/"
 install -d "$desktop_stage/usr/share/X11"
 cp -a /usr/share/X11/locale "$desktop_stage/usr/share/X11/"
@@ -121,11 +120,12 @@ licenses="$desktop_stage/usr/share/licenses/mango-desktop"
 mkdir -p "$licenses"
 cp -a "$import/usr/share/licenses/." "$licenses/"
 install -Dm644 "$work/mango/LICENSE" "$licenses/mango/LICENSE"
-for package in mesa systemd seatd adwaita-fonts xkeyboard-config; do
+for package in mesa seatd adwaita-fonts xkeyboard-config; do
     [[ ! -d "/usr/share/licenses/$package" ]] || cp -a "/usr/share/licenses/$package" "$licenses/"
 done
-pacman -Q glibc mesa systemd seatd adwaita-fonts xkeyboard-config > "$desktop_stage/usr/share/lunarix-desktop/arch-versions"
+pacman -Q glibc mesa seatd adwaita-fonts xkeyboard-config > "$desktop_stage/usr/share/lunarix-desktop/arch-versions"
 install -Dm644 "$root/config/mango-arch.lock" "$desktop_stage/usr/share/lunarix-desktop/arch-packages"
 
-catalog="${LUNARIX_CATALOG:-$root/../pkgr-repos}"
+catalog="$(realpath "${LUNARIX_CATALOG:-$root/../pkgr-repos}")"
 python3 "$catalog/packages/desktop/pack.py" "$pkgr" "$desktop_stage" "$repo"
+(cd "$repo" && PKGR_SOURCE_CACHE="${PKGR_SOURCE_CACHE:-$dist}" "$pkgr" build "$catalog/packages/udev")

@@ -314,10 +314,10 @@ your login go in `~/.config/rc/init.d`.
 Keep the pkgr-repos checkout alongside Lunarix for the desktop packaging recipe. The Mango profile includes Mango, foot, a font, graphics libraries, and seat
 and input setup. It is built on x86-64 Arch from a pinned Mango release, pinned
 Arch package archives, and libraries from the build host. On the build host
-install the Arch packages `mesa`, `seatd`, `systemd`, `adwaita-fonts`,
-`xkeyboard-config`, and the development headers needed by Mango. The builder
-reports missing dependencies. Use a built pkgr executable from the adjacent
-checkout or set `PKGR_BIN` to its path.
+install the Arch packages `mesa`, `seatd`, `adwaita-fonts`, `xkeyboard-config`,
+`gperf`, and the development headers needed by Mango. The builder also builds
+the optional device manager from upstream eudev. Use a built pkgr executable
+from the adjacent checkout or set `PKGR_BIN` to its path.
 
 ```sh
 ./scripts/build-mango-repo
