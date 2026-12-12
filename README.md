@@ -292,6 +292,19 @@ For Mango, install `mangowm` and run `mango`. To use audio, install
 `pipewire` and start your compositor normally. Its audio services start with
 the session and stop when it exits.
 
+Install `xdg-desktop-portal-wlr` to share a display from Mango or dwl.
+Restart the compositor if it was running during installation. When an app
+asks to share, select a display. For a GTK file chooser, install
+`xdg-desktop-portal-gtk` as well.
+
+The optional `nvidia` package supplies drivers for Turing and newer NVIDIA
+GPUs. Run `sudo pkgr upgrade --all` before installing, then reboot to load
+the driver. [NVIDIA package instructions](https://github.com/lunarixos/pkgr-repos/tree/main/packages/nvidia)
+
+The kernel includes Intel's i915 driver. Newer Intel GPUs that require Xe
+and AMD GPUs that require AMDGPU or Radeon still need those kernel drivers,
+firmware and matching Mesa support.
+
 OpenRC is available as a separate user service manager. Custom services for
 your login go in `~/.config/rc/init.d`.
 [OpenRC setup](https://github.com/lunarixos/pkgr-repos/tree/main/packages/openrc)

@@ -7,7 +7,12 @@ program=$1
 shift
 
 export LD_LIBRARY_PATH="$bundle/lib:$runtime"
-export __EGL_VENDOR_LIBRARY_FILENAMES="$bundle/50_mesa.json"
+egl_vendors="$bundle/50_mesa.json"
+nvidia_vendor=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+if [ -d /sys/module/nvidia_drm ] && [ -r "$nvidia_vendor" ]; then
+    egl_vendors="$nvidia_vendor:$egl_vendors"
+fi
+export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-$egl_vendors}"
 export LIBGL_DRIVERS_PATH="$bundle/dri" GBM_BACKENDS_PATH="$bundle/gbm"
 export XKB_CONFIG_ROOT=/usr/share/xkeyboard-config-2
 export FONTCONFIG_FILE=/usr/share/lunarix-desktop/fonts.conf
