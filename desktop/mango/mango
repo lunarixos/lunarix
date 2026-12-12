@@ -14,4 +14,12 @@ if [ ! -d "$XDG_RUNTIME_DIR" ] ||
     exit 1
 fi
 export XDG_RUNTIME_DIR LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-seatd}"
+case "${1:-}" in
+    -h|-v|--help|--version) ;;
+    *)
+        if [ -x /usr/libexec/pipewire-session ]; then
+            exec /usr/libexec/pipewire-session /usr/lib/lunarix/desktop/run mango "$@"
+        fi
+        ;;
+esac
 exec /usr/lib/lunarix/desktop/run mango "$@"

@@ -14,7 +14,7 @@ done
 pkgr="$(realpath "$pkgr")"
 [[ "$(uname -m)" == x86_64 ]] || { echo 'error: build the Mango packages on x86-64 Arch' >&2; exit 1; }
 pacman -Q glibc mesa systemd seatd adwaita-fonts xkeyboard-config >/dev/null
-mango_version=0.18.6
+mango_version=0.19.14
 
 
 mkdir -p "$repo" "$dist"
@@ -46,7 +46,7 @@ while read -r digest name filename; do
 done < "$root/config/mango-arch.lock"
 
 mango_source="$dist/mango-$mango_version.tar.gz"
-mango_hash=3018b593e48a1ea71247ec10ab898f1186687fa1e225863f360e3f04cf0520df
+mango_hash=8d6a2ee81c98c7a1db01d9ab13dd972970274d1e4c6f4435377efd60169bc764
 if [[ ! -s "$mango_source" ]]; then
     curl -fLsS --max-time 90 "https://codeload.github.com/mangowm/mango/tar.gz/refs/tags/$mango_version" \
         -o "$work/download"

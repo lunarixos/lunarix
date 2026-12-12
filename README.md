@@ -288,9 +288,12 @@ sudo pkgr install dwl
 dwl
 ```
 
-For Mango, install `mangowm` and run `mango`. OpenRC remains an optional user
-service manager for audio and other session services. Its service scripts use
-`/etc/user/init.d`.
+For Mango, install `mangowm` and run `mango`. To use audio, install
+`pipewire` and start your compositor normally. Its audio services start with
+the session and stop when it exits.
+
+OpenRC is available as a separate user service manager. Custom services for
+your login go in `~/.config/rc/init.d`.
 [OpenRC setup](https://github.com/lunarixos/pkgr-repos/tree/main/packages/openrc)
 
 ## Optional Mango desktop
