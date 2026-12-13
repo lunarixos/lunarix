@@ -294,8 +294,9 @@ the session and stop when it exits.
 
 Install `xdg-desktop-portal-wlr` to share a display from Mango or dwl.
 Restart the compositor if it was running during installation. When an app
-asks to share, select a display. For a GTK file chooser, install
-`xdg-desktop-portal-gtk` as well.
+asks to share, select a display. Firefox includes the data needed by its
+native GTK file picker. Install `xdg-desktop-portal-gtk` when applications
+request the XDG file chooser portal.
 
 The optional `nvidia` package supplies drivers for Turing and newer NVIDIA
 GPUs. Run `sudo pkgr upgrade --all` before installing, then reboot to load
